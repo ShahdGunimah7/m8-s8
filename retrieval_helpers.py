@@ -7,12 +7,10 @@ than re-implementing ingestion.
 Use index_corpus_if_needed() once at setup time; use the search functions
 inside your retrieve() implementation.
 """
-
 from __future__ import annotations
 
 import json
 import os
-
 import weaviate
 
 CLASS_NAME = "Post"
@@ -35,11 +33,10 @@ def _build_class_definition() -> dict:
 
 
 def index_corpus_if_needed(client: weaviate.Client, corpus_path: str, embedder) -> int:
-    """Idempotent ingest. If the Post class already has the right object count,
-    skip; otherwise (re)create the schema and ingest.
-    """
+    """Idempotent ingest."""
+
     expected = 0
-    with open(corpus_path) as f:
+    with open(corpus_path, encoding="utf-8") as f:
         for _ in f:
             expected += 1
 
@@ -56,14 +53,20 @@ def index_corpus_if_needed(client: weaviate.Client, corpus_path: str, embedder) 
     client.schema.create_class(_build_class_definition())
 
     rows: list[dict] = []
-    with open(corpus_path) as f:
+    with open(corpus_path, encoding="utf-8") as f:
         for line in f:
             rows.append(json.loads(line))
 
     texts = [r["text"] for r in rows]
-    vectors = embedder.encode(texts, batch_size=64, convert_to_numpy=True, show_progress_bar=False)
+    vectors = embedder.encode(
+        texts,
+        batch_size=64,
+        convert_to_numpy=True,
+        show_progress_bar=False,
+    )
 
     client.batch.configure(batch_size=64)
+
     with client.batch as batch:
         for row, vec in zip(rows, vectors):
             props = {
@@ -92,23 +95,33 @@ def bm25_search(client: weaviate.Client, query: str, k: int) -> list[str]:
 
 def dense_search(client: weaviate.Client, query: str, k: int, embedder) -> list[str]:
     qv = embedder.encode(query, convert_to_numpy=True).tolist()
+
     res = (
         client.query.get(CLASS_NAME, ["doc_id"])
         .with_near_vector({"vector": qv})
         .with_limit(k)
         .do()
     )
+
     items = res.get("data", {}).get("Get", {}).get(CLASS_NAME, []) or []
     return [it["doc_id"] for it in items]
 
 
-def hybrid_search(client: weaviate.Client, query: str, k: int, embedder, alpha: float = 0.5) -> list[str]:
+def hybrid_search(
+    client: weaviate.Client,
+    query: str,
+    k: int,
+    embedder,
+    alpha: float = 0.5,
+) -> list[str]:
     qv = embedder.encode(query, convert_to_numpy=True).tolist()
+
     res = (
         client.query.get(CLASS_NAME, ["doc_id"])
         .with_hybrid(query=query, vector=qv, alpha=alpha)
         .with_limit(k)
         .do()
     )
+
     items = res.get("data", {}).get("Get", {}).get(CLASS_NAME, []) or []
     return [it["doc_id"] for it in items]
